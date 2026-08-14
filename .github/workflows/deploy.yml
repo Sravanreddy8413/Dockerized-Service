@@ -1,0 +1,59 @@
+name: Build and Deploy Dockerized Node.js Service
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build and Push Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository }}:latest
+
+  deploy:
+    name: Deploy to EC2
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to Remote Server via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
+            docker pull ghcr.io/${{ github.repository }}:latest
+            docker stop node-service || true
+            docker rm node-service || true
+            docker run -d \
+              --name node-service \
+              --restart unless-stopped \
+              -p 3000:3000 \
+              -e SECRET_MESSAGE="${{ secrets.SECRET_MESSAGE }}" \
+              -e USERNAME="${{ secrets.APP_USERNAME }}" \
+              -e PASSWORD="${{ secrets.APP_PASSWORD }}" \
+              ghcr.io/${{ github.repository }}:latest
